@@ -770,10 +770,10 @@ MODULE shared_data
     ! An Energy Exchange lookup table should contain the electron-ion energy
     ! exchange rate [W/m^3], the power per unit volume passed between the
     ! electrons and ions, for a given mass density [kg/m^3], electron
-    ! temperature [K] and ion temperature [K]. Only the magnitude is used, as
-    ! heat always flows from the hotter species to the colder one, so the
-    ! values are made positive when the table is loaded. Log interpolation
-    ! needs every value to be non-zero.
+    ! temperature [K] and ion temperature [K]. When the table is loaded, it
+    ! is replaced by the coupling factor |Q| / |Te - Ti| [W/m^3/K], so the sign
+    ! of Q is ignored and nodes with Te = Ti are allowed. Log interpolation
+    ! needs every other value to be non-zero.
     TYPE(lookup_table) :: exchange_table
 
     ! Derived variables

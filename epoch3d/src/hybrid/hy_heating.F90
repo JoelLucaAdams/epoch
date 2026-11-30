@@ -252,10 +252,11 @@ CONTAINS
     ! predicts, and the cell takes their mean, weighted by each solid's
     ! fraction of the cell's ions (solid%weight).
     !
-    ! A solid with energy_exchange_model = table takes the exchange power
-    ! Q [W/m^3] from its table, at its weight times the cell's total mass
-    ! density. Q*dt flows
-    ! from the hotter species to the colder one (so the sign of Q is ignored),
+    ! A solid with energy_exchange_model = table takes the coupling factor
+    ! G = |Q| / |Te - Ti| [W/m^3/K] from its table (the file holds the
+    ! exchange power Q [W/m^3], converted in exchange_rate_to_coupling), at
+    ! its weight times the cell's total mass density. The energy per unit
+    ! volume G*|Ti - Te|*dt flows from the hotter species to the colder one,
     ! capped at the amount that brings both to the same temperature. It is
     ! converted to temperature changes with the electron heat capacity used for
     ! heating (inv_vol_heat_cap) and an ideal-gas ion heat capacity, 3/2*kB*ni
@@ -290,13 +291,14 @@ CONTAINS
               inv_cv_e = inv_vol_heat_cap(ix,iy,iz)
               inv_cv_i = 1.0_num / (1.5_num * kb * ion_ni(ix,iy,iz))
 
-              ! Energy per unit volume given to the electrons [J/m^3]. The
-              ! table holds |Q| (see setup_lookup_tables), and the direction
-              ! comes from temp_diff
-              e_ex = SIGN(MIN(dt * interp_trilinear( &
+              ! Energy per unit volume given to the electrons [J/m^3]: the
+              ! coupling factor G [W/m^3/K] times temp_diff*dt, which also
+              ! gives the direction, capped at the amount that brings both
+              ! species to the same temperature, temp_diff/(1/C_e + 1/C_i)
+              e_ex = temp_diff * MIN(dt * interp_trilinear( &
                   solid_array(i_sol)%exchange_table, &
                   (/ weight * rho_mass, eq_te, eq_ti /)), &
-                  ABS(temp_diff) / (inv_cv_e + inv_cv_i)), temp_diff)
+                  1.0_num / (inv_cv_e + inv_cv_i))
 
               te_sol = eq_te + e_ex * inv_cv_e
               ti_sol = eq_ti - e_ex * inv_cv_i

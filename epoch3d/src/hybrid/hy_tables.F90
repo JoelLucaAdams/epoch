@@ -53,13 +53,14 @@ CONTAINS
         CALL load_lookup_table(solid_array(isolid)%heat_capacity_table, &
             default_axes_names(1:2), 'IsochoricElectronHeatCapacityDensity')
 
-      ! The sign of the exchange rate only gives the direction of the heat
-      ! flow, which thermal_equilibration takes from Ti - Te, so only its
-      ! magnitude is kept
+      ! The file holds the exchange rate Q [W/m^3], which is stored as the
+      ! coupling factor G = |Q| / |Te - Ti| [W/m^3/K] (see
+      ! exchange_rate_to_coupling). thermal_equilibration multiplies G by
+      ! the cell's own Ti - Te, which also gives the direction of the flow
       IF(solid_array(isolid)%exchange_model == c_exchange_table) &
         CALL load_lookup_table(solid_array(isolid)%exchange_table, &
             default_axes_names, 'ElectronIonEnergyExchangeRate', &
-            abs_values=.TRUE.)
+            exchange_rate=.TRUE.)
 
     END DO
 
@@ -67,21 +68,21 @@ CONTAINS
 
 
   SUBROUTINE load_lookup_table(table, axes_names, table_value_name, &
-      abs_values)
+      exchange_rate)
 
     ! Files ending in .vti are read as VTI files, any other file is read as
     ! plain text (see load_table_dat). Both formats name their axes and
     ! values, which must match axes_names and table_value_name. With
-    ! abs_values set, each value is replaced by its magnitude, so a table with
-    ! negative values can still be interpolated in log10. The table is then
-    ! stored ready for the interpolation chosen in the deck
+    ! exchange_rate set, the values are an energy exchange rate, which is
+    ! replaced by the coupling factor (see exchange_rate_to_coupling). The
+    ! table is then stored ready for the interpolation chosen in the deck
     ! (table%interpolation): as log10 for c_interp_log, as it is for
     ! c_interp_linear.
 
     TYPE(lookup_table), INTENT(INOUT) :: table
     CHARACTER(LEN=*), INTENT(IN) :: axes_names(:)
     CHARACTER(LEN=*), INTENT(IN) :: table_value_name
-    LOGICAL, INTENT(IN), OPTIONAL :: abs_values
+    LOGICAL, INTENT(IN), OPTIONAL :: exchange_rate
     INTEGER :: i_axis
 
     IF (is_vti_file(table%location)) THEN
@@ -103,15 +104,103 @@ CONTAINS
       END IF
     END DO
 
-    ! Take the magnitudes before any log10. (Nested, as Fortran doesn't
-    ! short-circuit and abs_values may not be present)
-    IF (PRESENT(abs_values)) THEN
-      IF (abs_values) table%values = ABS(table%values)
+    ! Convert before any log10 as table contains negative values
+    IF (PRESENT(exchange_rate)) THEN
+      IF (exchange_rate) CALL exchange_rate_to_coupling(table)
     END IF
 
     IF (table%interpolation == c_interp_log) CALL log10_table(table)
 
   END SUBROUTINE load_lookup_table
+
+
+
+  SUBROUTINE exchange_rate_to_coupling(table)
+
+    ! Replaces the electron-ion energy exchange rate Q [W/m^3] at each node
+    ! with the coupling factor G = |Q| / |Te - Ti| [W/m^3/K]. Q goes to zero
+    ! along Te = Ti, a line that crosses the cells of the (Te, Ti) grid
+    ! diagonally, so interpolating Q there is inaccurate, and in log10
+    ! impossible at nodes with Te = Ti. G is smooth there, and
+    ! thermal_equilibration multiplies it by the cell's own Ti - Te, so the
+    ! exchange goes to zero exactly where it should. Taking magnitudes makes
+    ! the sign convention of Q irrelevant.
+    !
+    ! At nodes with Te = Ti, G = 0/0. Each is interpolated along the electron
+    ! temperature axis, with the table's own interpolation, from the nearest
+    ! nodes either side that have Te /= Ti, or copied from the one on the
+    ! inside at the edge of the table. Axes 2 and 3 are Te and Ti.
+
+    TYPE(lookup_table), INTENT(INOUT) :: table
+    INTEGER :: j, k, j_low, j_high, n_te, n_ti, n_filled, io, iu
+    REAL(num) :: frac
+    LOGICAL :: log_interp
+
+    log_interp = (table%interpolation == c_interp_log)
+    n_filled = 0
+
+    ASSOCIATE (te => table%axes(2)%values, ti => table%axes(3)%values, &
+        values => table%values)
+
+      n_ti = SIZE(ti)
+      n_te = SIZE(te)
+
+      ! G away from the diagonal
+      DO k = 1, n_ti
+        DO j = 1, n_te
+          IF (ABS(te(j) - ti(k)) > 0.0_num) &
+              values(:,j,k) = ABS(values(:,j,k)) / ABS(te(j) - ti(k))
+        END DO
+      END DO
+
+      DO k = 1, n_ti
+        ! The axis increases, so the nodes with te(j) = ti(k) (several if
+        ! the value is repeated) lie between j_low and j_high, the nearest
+        ! nodes below and above ti(k). j_low = 0 or j_high = n_te + 1 if
+        ! there is none on that side
+        j_low = COUNT(te < ti(k))
+        j_high = n_te + 1 - COUNT(te > ti(k))
+        IF (j_high - j_low <= 1) CYCLE ! No node on the diagonal
+
+        IF (j_low < 1 .AND. j_high > n_te) CALL table_error(table, &
+            'Every ElectronTemperature equals an IonTemperature, so the ' &
+            // 'coupling factor at Te = Ti can''t be found')
+
+        DO j = j_low + 1, j_high - 1
+          IF (j_low < 1) THEN
+            values(:,j,k) = values(:,j_high,k)
+          ELSE IF (j_high > n_te) THEN
+            values(:,j,k) = values(:,j_low,k)
+          ELSE IF (log_interp .AND. te(j_low) > 0.0_num) THEN
+            ! Straight line in log10(G) against log10(Te). (An axis <= 0 is
+            ! rejected by log10_table)
+            frac = LOG(te(j) / te(j_low)) / LOG(te(j_high) / te(j_low))
+            values(:,j,k) = values(:,j_low,k)**(1.0_num - frac) &
+                * values(:,j_high,k)**frac
+          ELSE
+            frac = (te(j) - te(j_low)) / (te(j_high) - te(j_low))
+            values(:,j,k) = (1.0_num - frac) * values(:,j_low,k) &
+                + frac * values(:,j_high,k)
+          END IF
+          n_filled = n_filled + 1
+        END DO
+      END DO
+
+    END ASSOCIATE
+
+    ! Report to user that we have performed changes to their loaded table as
+    ! the filled values aren't in the file, so say how many there are. This
+    ! also shows whether the table has any nodes with Te = Ti
+    IF (rank == 0 .AND. n_filled > 0) THEN
+      DO iu = 1, nio_units ! Print to stdout and to file
+        io = ios_units(iu)
+        WRITE(io,'(A, I0, A)') ' Exchange table: the coupling factor at ', &
+            n_filled * SIZE(table%values, 1), ' nodes with Te = Ti was ' &
+            // 'interpolated along ElectronTemperature'
+      END DO
+    END IF
+
+  END SUBROUTINE exchange_rate_to_coupling
 
   SUBROUTINE load_table_vti(table, axes_names, table_value_name)
 
