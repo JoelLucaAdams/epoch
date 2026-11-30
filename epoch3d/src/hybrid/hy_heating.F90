@@ -290,10 +290,12 @@ CONTAINS
               inv_cv_e = inv_vol_heat_cap(ix,iy,iz)
               inv_cv_i = 1.0_num / (1.5_num * kb * ion_ni(ix,iy,iz))
 
-              ! Energy per unit volume given to the electrons [J/m^3]
-              e_ex = SIGN(MIN(dt * ABS(interp_trilinear( &
+              ! Energy per unit volume given to the electrons [J/m^3]. The
+              ! table holds |Q| (see setup_lookup_tables), and the direction
+              ! comes from temp_diff
+              e_ex = SIGN(MIN(dt * interp_trilinear( &
                   solid_array(i_sol)%exchange_table, &
-                  (/ weight * rho_mass, eq_te, eq_ti /))), &
+                  (/ weight * rho_mass, eq_te, eq_ti /)), &
                   ABS(temp_diff) / (inv_cv_e + inv_cv_i)), temp_diff)
 
               te_sol = eq_te + e_ex * inv_cv_e

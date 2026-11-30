@@ -51,29 +51,37 @@ CONTAINS
 
       IF(solid_array(isolid)%hc_model == c_hc_table) &
         CALL load_lookup_table(solid_array(isolid)%heat_capacity_table, &
-            default_axes_names(1:2), 'IsochoricSpecificHeatCapacity')
+            default_axes_names(1:2), 'IsochoricElectronHeatCapacityDensity')
 
+      ! The sign of the exchange rate only gives the direction of the heat
+      ! flow, which thermal_equilibration takes from Ti - Te, so only its
+      ! magnitude is kept
       IF(solid_array(isolid)%exchange_model == c_exchange_table) &
         CALL load_lookup_table(solid_array(isolid)%exchange_table, &
-            default_axes_names, 'ElectronIonEnergyExchangeRate')
+            default_axes_names, 'ElectronIonEnergyExchangeRate', &
+            abs_values=.TRUE.)
 
     END DO
 
   END SUBROUTINE setup_lookup_tables
 
 
-  SUBROUTINE load_lookup_table(table, axes_names, table_value_name)
+  SUBROUTINE load_lookup_table(table, axes_names, table_value_name, &
+      abs_values)
 
     ! Files ending in .vti are read as VTI files, any other file is read as
     ! plain text (see load_table_dat). Both formats name their axes and
-    ! values, which must match axes_names and table_value_name. The table is
-    ! then stored ready for the interpolation chosen in the deck
+    ! values, which must match axes_names and table_value_name. With
+    ! abs_values set, each value is replaced by its magnitude, so a table with
+    ! negative values can still be interpolated in log10. The table is then
+    ! stored ready for the interpolation chosen in the deck
     ! (table%interpolation): as log10 for c_interp_log, as it is for
     ! c_interp_linear.
 
     TYPE(lookup_table), INTENT(INOUT) :: table
     CHARACTER(LEN=*), INTENT(IN) :: axes_names(:)
     CHARACTER(LEN=*), INTENT(IN) :: table_value_name
+    LOGICAL, INTENT(IN), OPTIONAL :: abs_values
     INTEGER :: i_axis
 
     IF (is_vti_file(table%location)) THEN
@@ -94,6 +102,12 @@ CONTAINS
         table%axes(i_axis)%values = 1.0_num
       END IF
     END DO
+
+    ! Take the magnitudes before any log10. (Nested, as Fortran doesn't
+    ! short-circuit and abs_values may not be present)
+    IF (PRESENT(abs_values)) THEN
+      IF (abs_values) table%values = ABS(table%values)
+    END IF
 
     IF (table%interpolation == c_interp_log) CALL log10_table(table)
 
