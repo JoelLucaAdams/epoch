@@ -22,6 +22,7 @@
 ! and logarithmically.
 
 MODULE hy_tables
+#ifdef HYBRID
 
     USE hy_shared
     USE vti_reader
@@ -595,4 +596,5 @@ CONTAINS
     END ASSOCIATE
   END SUBROUTINE locate
 
+#endif
 END MODULE hy_tables
